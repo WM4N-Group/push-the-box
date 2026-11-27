@@ -2,9 +2,11 @@
 
 Go2 四足底盘 + PiPER 机械臂的 ROS 2 控制项目。底盘运行已有强化学习策略，机械臂通过独立执行节点接收关节轨迹；键盘、后续 VLA 或强化学习控制器可共用这个位置接口。
 
-当前运行环境：Jetson / Ubuntu、ROS 2 Foxy、Python 3.8、CycloneDDS；使用现有 `go2_piper` 容器。机械臂 SDK 固定为 0.6.2，底盘策略为 `arm_moving_clock`。
+当前真机运行环境：Jetson / Ubuntu、ROS 2 Foxy、Python 3.8、CycloneDDS；使用现有 `go2_piper` 容器。机械臂 SDK 固定为 0.6.2，真机底盘策略为 `arm_moving_clock`。本地 MuJoCo 两个推箱入口使用 height-v5 的 `model_14999.pt` 导出的 ONNX actor。
 
 本地 MuJoCo：在仓库根目录运行 `bash tools/launch_mujoco.sh --push`，演示 **IK 前伸 → 关节目标保持 → ONNX 底盘行走推箱子 → 停止**。默认 1 kg 箱子、目标位移 0.5 m；去掉 `--push` 为站立 PD 场景。启动、验证结果及适用范围见 [MuJoCo 推箱子说明](docs/mujoco_push_setup.md)。
+
+**视觉接近推箱子**：运行 `bash tools/launch_vision_push.sh`。头部 RGB-D 相机引导底盘接近并确认到位；随后关闭相机，IK 伸臂并保持，底盘按里程计推进。详见[流程与仿真结果](docs/vision_push.md)和 [D435i 标定方法](docs/d435i_calibration.md)。
 
 ## 目录
 

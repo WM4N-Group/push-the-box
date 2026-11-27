@@ -1,5 +1,7 @@
 # MuJoCo IK 锁臂推箱子第一版（macOS / Linux）
 
+新增的无标记 RGB-D 视觉闭环入口为 `bash tools/launch_vision_push.sh`，详见 [视觉推箱子说明](vision_push.md)。本页保留使用箱子仿真真值的第一版对照实验。
+
 ## 运行推箱子
 
 ```bash
@@ -7,14 +9,41 @@ cd "/Users/galaxy/Project/IROS 2027/go2_mobile_manipulator"
 bash tools/launch_mujoco.sh --push
 ```
 
-默认自动执行一轮，约 23 秒仿真时间：稳定站立 2 秒 → IK 关节轨迹 9 秒 → 到位保持 1 秒 → 前进接触 → 推箱子 0.5 m → 速度指令归零并观察 2 秒。完成或故障后冻结仿真供查看；**R 重置并重跑**，空格暂停/继续，Esc 退出。参数示例：
+推箱窗口默认等待启动：先点击三维画面，再按空格或 Enter。随后执行一轮，约 23 秒仿真时间：稳定站立 2 秒 → IK 关节轨迹 9 秒 → 到位保持 1 秒 → 前进接触 → 推箱子 0.5 m → 速度指令归零并观察 2 秒。前 12 秒底盘基本原地保持是正常现象。完成或故障后冻结仿真供查看；完成后空格/Enter 可重跑，故障后按 **R** 重置。运行中空格/P 暂停或继续，Enter 继续。画面和终端显示阶段与状态。参数示例：
 
 ```bash
 bash tools/launch_mujoco.sh --push --paused
+bash tools/launch_mujoco.sh --push --autostart
 bash tools/launch_mujoco.sh --push --push-distance 0.5 --speed 0.12 --box-mass 1
 .venv/bin/python tools/mujoco_push_scene.py --push --headless
 .venv/bin/python -m unittest discover -s tools/tests -v
 ```
+
+`--autostart` 恢复打开窗口后立即执行的行为。无窗口 `--headless` 模式始终自动运行，不等待键盘。
+
+## 常用窗口操作
+
+操作前点击中间三维画面使窗口获得焦点；在终端里按空格不会控制 MuJoCo。
+
+| 操作 | 本项目行为 |
+|---|---|
+| 空格 | 等待时启动，运行时暂停，暂停时继续；DONE 后重新演示 |
+| Enter | 启动/继续；DONE 后重新演示 |
+| P | 暂停/继续 |
+| R | 从初始场景重跑，同时清空策略历史和任务状态；FAILED 后也用此键 |
+| Esc / 关闭窗口 | 退出窗口 |
+| 鼠标左键拖动 | 旋转视角 |
+| 鼠标右键拖动 | 平移视角；本推箱脚本会持续更新相机 X 方向中心以跟随任务 |
+| 滚轮 | 缩放；触控板可用双指滚动 |
+| 左侧 Option → Help | 查看当前 MuJoCo 版本的原生按键帮助 |
+| 左侧 File → Screenshot | 保存当前画面截图 |
+| 右侧 Joint / Control | 查看关节/执行器设置；运行时控制器持续写入控制目标 |
+
+macOS 上建议使用带左右键和滚轮的鼠标；触控板右键拖动方式取决于系统的辅助点按设置。
+
+本入口使用 Python 控制的 passive viewer。左侧 Simulation 的 Run/Pause 可能是灰色，任务开始/暂停以本项目空格、Enter、P 为准。Option 下的 Pause update 也不是任务启动按钮。重置使用 **R**：原生 Reset/Backspace 不负责重置本项目的策略历史、IK 轨迹和阶段状态。推箱运行中的速度、质量等参数通过启动命令设置，不能把右侧 Control 滑块作为手动驾驶入口。
+
+画面状态：READY 等待启动；PAUSED 暂停；SETTLE 站稳；ARM_IK 伸臂；LOCK 保持；APPROACH 前进接近；PUSH 接触推动；STOP 减速；DONE 成功结束；FAILED 故障停止（原因打印在终端和报告）。
 
 默认报告是 `runtime/reports/box_push.json`，同名 CSV 记录 50 Hz 的机器人/箱子/TCP 位置、阶段、速度指令、六轴目标和实际角度。`--report` 可指定报告路径；`--seconds` 可限制运行时间，过短的无窗口运行会按未完成退出。任务另有 45 秒仿真超时；距离和低速度组合必须留足伸臂和接近时间。
 
@@ -24,7 +53,7 @@ bash tools/launch_mujoco.sh --push --push-distance 0.5 --speed 0.12 --box-mass 1
 
 - IK 在临时 MuJoCo 状态中求解，目标为机身坐标 `[0.63, 0, 0.04]` m，工具 Z 轴朝机身 +X；带关节限位、阻尼最小二乘和不可达失败检查。对关节插值路径采样检查名义自碰撞。
 - 机械臂沿五次多项式关节轨迹到位；峰值目标速度不超过 25°/s、加速度不超过 50°/s²。到位后六轴目标保持不变，现有位置伺服 200/10、20 Nm 力矩限制继续生效。这里的“锁定”是**固定关节目标**，不是焊接约束，也不是每帧覆盖关节角；受重力和接触影响，实际角度有跟踪误差。
-- 底盘直接使用 `arm_moving_clock/exported/policy.onnx`，保持旧 ABI：机身速度/重力、五维指令、腿状态、前次动作、步态时钟、机械臂角度，60 维×5 帧历史。旧策略机械臂参考角是零，不能换成标准版 HOME_ARM。策略 50 Hz、物理 200 Hz、腿部 PD 20/1.5；未重新训练权重。
+- 底盘使用 height-v5 的 `model_14999.pt` 导出的 ONNX actor。输入含机身质心速度（机身轴）、角速度/重力、五维指令、腿状态、前次动作、步态时钟、机械臂角度（零参考），60 维×5 帧历史。策略 50 Hz、物理 200 Hz、腿部 PD 20/1.5；检查点和校验值随报告保存。
 - 前向速度默认 0.12 m/s，附加横向和航向反馈，使夹爪对齐箱子且机身面向 +X；速度指令平滑变化。位置来自仿真真值，尚未接视觉或状态估计。
 - 实际使用原夹爪两指碰撞面推箱子；基座和箱子自由运动，无附加推板，无对箱子或机器人施加的外力，无运行中基座/箱子位姿覆盖。
 - 通过夹指—箱子实际接触力确认进入 PUSH；达到箱子沿 +X 的目标位移后减速归零，观察 2 秒再确认成功。成功还要求累计有效接触至少 0.2 秒。

@@ -23,8 +23,12 @@ SCENE = spec.MODEL.parent / "scene_push_box.xml"
 
 
 class Scene:
-    def __init__(self, box_distance=1.0, box_mass=1.0):
-        self.model = mujoco.MjModel.from_xml_path(str(SCENE))
+    def __init__(self, box_distance=1.0, box_mass=1.0, camera_config=None, box_y=0., box_yaw=0.):
+        if camera_config is not None:
+            from rgbd_camera import camera_model
+            self.model = camera_model(SCENE, camera_config)
+        else:
+            self.model = mujoco.MjModel.from_xml_path(str(SCENE))
         self.data = mujoco.MjData(self.model)
         self.leg_q = [self.model.joint(n).qposadr[0] for n in spec.LEGS]
         self.leg_v = [self.model.joint(n).dofadr[0] for n in spec.LEGS]
@@ -33,6 +37,7 @@ class Scene:
         self.arm_a = [self.model.actuator(n).id for n in spec.ARMS]
         self.box_q = self.model.joint("box_free").qposadr[0]
         self.box_distance = box_distance
+        self.box_y, self.box_yaw = box_y, box_yaw
         box = self.model.body("push_box").id
         self.model.body_inertia[box] *= box_mass / self.model.body_mass[box]
         self.model.body_mass[box] = box_mass
@@ -44,7 +49,8 @@ class Scene:
         self.data.qpos[:7] = [0, 0, 0.32, 1, 0, 0, 0]
         self.data.qpos[self.leg_q] = spec.HOME_LEGS
         self.data.qpos[self.arm_q] = spec.HOME_ARM
-        self.data.qpos[self.box_q:self.box_q + 7] = [self.box_distance + .2, 0, .2, 1, 0, 0, 0]
+        self.data.qpos[self.box_q:self.box_q + 7] = [self.box_distance + .2, self.box_y, .2,
+                                                   np.cos(self.box_yaw/2), 0, 0, np.sin(self.box_yaw/2)]
         self.data.ctrl[self.arm_a] = spec.HOME_ARM
         mujoco.mj_forward(self.model, self.data)
 
@@ -59,18 +65,18 @@ class Scene:
 
 
 def check_policy():
-    """Check the existing actor's interface only; do not apply it to standard PiPER."""
-    import onnxruntime as ort
-    path = ROOT / "models/policies/arm_moving_clock/exported/policy.onnx"
-    session = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+    """Exercise the same actor used by both MuJoCo push controllers."""
+    from push_controller import HeightV5Policy
+    policy = HeightV5Policy()
+    session = policy.session
     entry = session.get_inputs()[0]
     if entry.shape != [1, 300]:
         raise ValueError(f"Unexpected policy input: {entry.shape}")
     result = session.run(None, {entry.name: np.zeros((1, 300), dtype=np.float32)})[0]
     if result.shape != (1, 12) or not np.isfinite(result).all():
         raise ValueError("Invalid policy output")
-    return {"path": str(path), "input": entry.shape, "output": list(result.shape),
-            "finite": True, "scope": "load/inference only; legacy Piper L actor, not used for standing"}
+    return {**policy.identity, "input": entry.shape, "output": list(result.shape),
+            "finite": True, "scope": "push policy; standing-only mode uses PD"}
 
 
 def headless(scene, seconds):
@@ -124,22 +130,32 @@ def show(scene, seconds, paused, controller=None, report_path=None):
         window.cam.azimuth = 110
         window.cam.elevation = -22
         window.opt.geomgroup[3] = 0  # Render detailed meshes; collision geometry remains active.
-        print("Viewer ready. SPACE: pause/resume; R: reset; ESC: close. Forward is +X.", flush=True)
+        print("Click the 3D view to focus it. SPACE/P: pause/resume; ENTER: run; R: restart; ESC: close.", flush=True)
+        print("READY: press SPACE or ENTER to start." if paused else "RUNNING", flush=True)
         start = time.monotonic()
         reported = False
         while window.is_running() and (seconds == 0 or time.monotonic() - start < seconds):
             tick = time.monotonic()
             while not events.empty():
                 key = events.get_nowait()
-                if key == 32:
-                    paused = not paused
-                elif key in (ord("r"), ord("R")):
+                restart = key in (ord("r"), ord("R"))
+                if key in (32, 257, 335) and controller and controller.state == 'DONE':
+                    restart = True
+                if restart:
                     with window.lock():
-                        scene.reset()
                         if controller:
                             controller.reset()
                             reported = False
-                            paused = False
+                        else:
+                            scene.reset()
+                        paused = False
+                    print('RESTARTED', flush=True)
+                elif key in (32, ord('p'), ord('P'), 257, 335):
+                    if controller and controller.state == 'FAILED':
+                        print(f'FAILED: {controller.failure}. Press R to reset and retry.', flush=True)
+                    else:
+                        paused = False if key in (257, 335) else not paused
+                        print(f'{"PAUSED" if paused else "RUNNING"} at {scene.data.time:.2f}s', flush=True)
             if not paused:
                 if controller:
                     controller.step()
@@ -149,10 +165,27 @@ def show(scene, seconds, paused, controller=None, report_path=None):
             if controller and controller.state in ('DONE', 'FAILED') and not reported:
                 save_push_report(controller, report_path)
                 print(json.dumps(controller.report(), indent=2), flush=True)
-                print('Simulation frozen. R: repeat the task; ESC: close.', flush=True)
+                print('Simulation frozen. DONE: SPACE/ENTER or R to repeat. FAILED: R to retry.', flush=True)
                 reported = True
-            if controller:
-                window.cam.lookat[0] = (scene.data.qpos[0] + scene.data.xpos[controller.box_id, 0]) / 2
+            with window.lock():
+                if controller:
+                    window.cam.lookat[0] = (scene.data.qpos[0] + scene.data.xpos[controller.box_id, 0]) / 2
+                phase = controller.state if controller else 'STAND'
+                if phase == 'DONE':
+                    label = 'DONE | SPACE / ENTER / R: replay'
+                elif phase == 'FAILED':
+                    label = f'FAILED: {controller.failure} | R: retry'
+                elif paused:
+                    label = f'{"READY" if scene.data.time == 0 else "PAUSED"} | SPACE / ENTER: run | R: restart'
+                else:
+                    label = f'{phase} {scene.data.time:.1f}s | SPACE / P: pause | R: restart'
+                # A viewer-only label; does not add bodies, forces, or collisions.
+                overlay = window.user_scn.geoms[0]
+                mujoco.mjv_initGeom(overlay, mujoco.mjtGeom.mjGEOM_LABEL, np.zeros(3),
+                                   np.array([window.cam.lookat[0], 0., 1.05]),
+                                   np.eye(3).reshape(-1), np.array([1., 1., 1., 1.]))
+                overlay.label = label
+                window.user_scn.ngeom = 1
             window.sync()
             time.sleep(max(0, 4 * scene.model.opt.timestep - (time.monotonic() - tick)))
         if controller and not reported:
@@ -166,10 +199,12 @@ def main():
     p.add_argument("--push-distance", type=float, default=.5, help="Required box displacement along world +X, metres")
     p.add_argument("--speed", type=float, default=.12, help="Forward command, m/s (0.03 to 0.2)")
     p.add_argument("--seconds", type=float, default=0, help="0: unlimited viewer / 20-second headless check")
-    p.add_argument("--paused", action="store_true")
+    playback = p.add_mutually_exclusive_group()
+    playback.add_argument("--paused", action="store_true", help="Wait for SPACE/ENTER before stepping (default in push viewer)")
+    playback.add_argument("--autostart", action="store_true", help="Start the push viewer immediately")
     p.add_argument("--box-distance", type=float, default=1., help="Initial base origin to box near face along +X, metres (>=0.8)")
     p.add_argument("--box-mass", type=float, default=1., help="Box mass in kg")
-    p.add_argument("--check-policy", action="store_true", help="Load and run the legacy ONNX actor once, without controlling the robot")
+    p.add_argument("--check-policy", action="store_true", help="Load and run the height-v5 actor once, without controlling the robot")
     p.add_argument("--report", type=Path)
     args = p.parse_args()
     if args.report is None:
@@ -197,7 +232,7 @@ def main():
             save_push_report(controller, args.report)
             print(json.dumps(controller.report(), indent=2))
             return 0 if controller.report()['passed'] else 1
-        show(scene, args.seconds, args.paused, controller, args.report)
+        show(scene, args.seconds, args.paused or not args.autostart, controller, args.report)
         return 1 if controller.failure else 0
     if args.headless:
         report = headless(scene, args.seconds or 20)

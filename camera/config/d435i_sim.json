@@ -1,0 +1,128 @@
+{
+  "schema": "rgbd-camera-v1",
+  "device": "Intel RealSense D435i",
+  "calibration_status": "PHOTO_ESTIMATED_EXTRINSICS_INTRINSICS_UNCALIBRATED",
+  "notes": "Mount estimated from user front/side photos on 2026-11-17 and repository Go2 geometry. Centered head-top installation, approximately 5 degrees upward. Translation uses housing center as a proxy for the color optical center: individual lens offset unresolved. Intrinsics, depth-to-color transform and noise remain provisional, not device calibration. See docs/d435i_calibration.md.",
+  "fps": 30,
+  "perception_hz": 10,
+  "color": {
+    "width": 640,
+    "height": 480,
+    "fx": 460.0,
+    "fy": 460.0,
+    "cx": 319.5,
+    "cy": 239.5,
+    "distortion_model": "rectified",
+    "frame_id": "front_color_optical_frame"
+  },
+  "depth": {
+    "width": 640,
+    "height": 480,
+    "fx": 385.0,
+    "fy": 385.0,
+    "cx": 319.5,
+    "cy": 239.5,
+    "distortion_model": "rectified",
+    "frame_id": "front_depth_optical_frame"
+  },
+  "mount": {
+    "xyz_m": [
+      0.32,
+      0.0,
+      0.12
+    ],
+    "rpy_deg": [
+      0.0,
+      -5.0,
+      0.0
+    ],
+    "convention": "base x forward y left z up; rpy rotates a forward camera_link; optical x right y down z forward"
+  },
+  "T_color_depth": [
+    [
+      1,
+      0,
+      0,
+      -0.025
+    ],
+    [
+      0,
+      1,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      1,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      1
+    ]
+  ],
+  "depth_model": {
+    "min_m": 0.2,
+    "max_m": 4.0,
+    "unit_m": 0.001,
+    "sigma0_m": 0.0008,
+    "sigma_z2": 0.0015,
+    "dropout": 0.04,
+    "edge_dropout": 0.35,
+    "frame_dropout": 0.0
+  },
+  "segmentation": {
+    "hsv_lower": [
+      4,
+      65,
+      45
+    ],
+    "hsv_upper": [
+      32,
+      255,
+      255
+    ],
+    "min_pixels": 350,
+    "min_depth_fraction": 0.45,
+    "min_inlier_ratio": 0.65,
+    "plane_threshold_m": 0.009,
+    "max_rms_m": 0.006,
+    "edge_margin_m": 0.035
+  },
+  "odometry": {
+    "velocity_noise_std_m_s": 0.004,
+    "velocity_bias_body_m_s": [
+      0.0005,
+      0.0002,
+      0.0
+    ],
+    "yaw_drift_rad_s": 0.0002
+  },
+  "seed": 42,
+  "mount_estimate": {
+    "method": "Photo proportions anchored to Go2 model front hip x=0.1934 m, head front x~0.332 m, body top z~0.089 m; not photogrammetric calibration",
+    "source_images": [
+      "../d435i/相机安装正面图.png",
+      "../d435i/相机安装侧面图.png"
+    ],
+    "source_path_base": "repository root (user workspace images; not bundled)",
+    "date": "2026-11-17",
+    "translation_uncertainty_m": [
+      0.025,
+      0.04,
+      0.025
+    ],
+    "rotation_uncertainty_deg": [
+      5.0,
+      8.0,
+      5.0
+    ],
+    "uncertainty_kind": "engineering bounds, not statistical covariance",
+    "optical_center_note": "Housing appears centered. y=0 approximates color optical center; no reliable sensor identification/metric lens offsets from photos. Replace with measured T_base_color.",
+    "intrinsics_status": "PROVISIONAL_NOT_MEASURED",
+    "depth_color_extrinsics_status": "PROVISIONAL_NOT_MEASURED"
+  }
+}

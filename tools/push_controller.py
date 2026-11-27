@@ -1,26 +1,28 @@
-"""IK, joint hold and legacy ONNX locomotion for the standalone box experiment."""
+"""IK, joint hold and height-v5 locomotion for the standalone box experiment."""
 from pathlib import Path
+import hashlib
 import mujoco
 import numpy as np
 import onnxruntime as ort
 
 ROOT = Path(__file__).resolve().parents[1]
+CHECKPOINT = Path('models/policies/2026-11-12_23-13-46_height_v5_from_v4_4700/model_14999.pt')
+ACTOR = CHECKPOINT.parent / 'exported/policy.onnx'
 
 
-class LegacyPolicy:
-    """Original arm_moving_clock observation/action ABI, using simulation state.
-
-    The original arm reference is zero (not the new standard PiPER HOME_ARM).
-    Joints here are in actor order: FL/FR/RL/RR hips, thighs, then calves.
-    Application to standard PiPER is an empirical transfer experiment.
-    """
+class HeightV5Policy:
+    """Standard PiPER actor; leg order FL/FR/RL/RR, grouped by joint type."""
     def __init__(self):
         options = ort.SessionOptions()
         options.intra_op_num_threads = 1
-        self.session = ort.InferenceSession(str(ROOT / 'models/policies/arm_moving_clock/exported/policy.onnx'),
+        self.session = ort.InferenceSession(str(ROOT / ACTOR),
                                            sess_options=options, providers=['CPUExecutionProvider'])
         if self.session.get_inputs()[0].shape != [1, 300] or self.session.get_outputs()[0].shape != [1, 12]:
-            raise ValueError('Expected the legacy 300-input, 12-output locomotion policy')
+            raise ValueError('Expected the height-v5 300-input, 12-output locomotion policy')
+        self.sha256 = hashlib.sha256((ROOT / CHECKPOINT).read_bytes()).hexdigest()
+        if self.session.get_modelmeta().custom_metadata_map.get('sha256') != self.sha256:
+            raise ValueError('Actor and checkpoint do not match; rebuild with tools/export_height_v5.py')
+        self.identity = dict(checkpoint=str(CHECKPOINT), sha256=self.sha256, actor=str(ACTOR))
         self.input = self.session.get_inputs()[0].name
         self.reset()
 
@@ -31,11 +33,16 @@ class LegacyPolicy:
 
     def target(self, scene, command):
         d, m = scene.data, scene.model
-        rotation = d.xmat[m.body('base').id].reshape(3, 3)
+        base = m.body('base').id
+        rotation = d.xmat[base].reshape(3, 3)
+        # Free joint translation is at the link origin. The v5 actor expects
+        # the linear velocity of this rigid body's COM, in link axes.
+        omega = d.qvel[3:6]
+        com_velocity = rotation.T @ d.qvel[:3] + np.cross(omega, m.body_ipos[base])
         self.phase = (self.phase + 1.4 * .02) % 1.
         clocks = self.phase if np.linalg.norm(command) >= .01 else np.full(4, -1.)
         home = np.array([0.] * 4 + [.9] * 4 + [-1.8] * 4)
-        frame = np.concatenate((rotation.T @ d.qvel[:3], d.qvel[3:6], rotation.T @ [0, 0, -1],
+        frame = np.concatenate((com_velocity, omega, rotation.T @ [0, 0, -1],
                                 command, [0., 0.], d.qpos[scene.leg_q] - home,
                                 d.qvel[scene.leg_v], self.previous, clocks, d.qpos[scene.arm_q]))
         self.history[:-1] = self.history[1:]
@@ -87,7 +94,7 @@ class PushController:
     """
     def __init__(self, scene, distance=.5, speed=.12):
         self.scene, self.distance, self.speed = scene, distance, speed
-        self.policy = LegacyPolicy()
+        self.policy = HeightV5Policy()
         self.base_id = scene.model.body('base').id
         self.box_id = scene.model.body('push_box').id
         self.tcp_id = scene.model.site('tcp').id
@@ -268,7 +275,7 @@ class PushController:
         s = self.scene
         return dict(kind='ik_joint_hold_onnx_box_push', passed=self.state == 'DONE' and not self.failure,
                     state=self.state, failure=self.failure, simulated_seconds=float(s.data.time),
-                    robot='Go2 + standard PiPER', policy='arm_moving_clock (legacy Piper L transfer)',
+                    robot='Go2 + standard PiPER', policy=self.policy.identity,
                     target_distance_m=self.distance, command_speed_m_s=self.speed,
                     box_mass_kg=float(s.model.body_mass[self.box_id]),
                     box_displacement_m=(s.data.xpos[self.box_id]-self.box_start).tolist(),

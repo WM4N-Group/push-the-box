@@ -4,6 +4,7 @@
 /install/
 /log/
 .venv/
+.venv-calibration/
 venv/
 
 # Python caches and test output
@@ -14,6 +15,7 @@ __pycache__/
 .ruff_cache/
 .coverage
 htmlcov/
+MUJOCO_LOG.TXT
 
 # Local editor and operating-system files
 .idea/

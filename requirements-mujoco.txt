@@ -3,3 +3,4 @@ mujoco==3.2.3
 numpy==1.26.4
 onnxruntime==1.19.2
 PyYAML==6.0.2
+opencv-python-headless==4.10.0.84

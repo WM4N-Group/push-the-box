@@ -1,0 +1,17 @@
+{
+  "checkpoint": "/mnt/miaojigui/lxy/go2_mobile_manipulator-main/third_party/locomotion_policy/logs/rsl_rl/go2_piper_standard_rough/2026-11-12_18-31-10/model_4700.pt",
+  "checkpoint_sha256": "0fccda07783e13976fb321991bc5b9dde048063bda2c6183dd44f40caeef1db7",
+  "loaded_iteration": 4700,
+  "model_exact": true,
+  "optimizer_exact": true,
+  "schema": "go2-standard-piper-legacy7999-timing-com-height-v5",
+  "total_target": 15000,
+  "additional_iterations": 10300,
+  "height_command_min": -0.019999997690320015,
+  "height_command_max": 0.019999997690320015,
+  "height_target_min": -0.07994702458381653,
+  "height_target_max": 0.049998119473457336,
+  "observation_height_verified": true,
+  "runtime_height_verified": true,
+  "num_envs": 2048
+}
